@@ -1,0 +1,25 @@
+[Unit]
+Description=Rootless workload (customize image and data UUID before installation)
+ConditionPathIsMountPoint=/var/mnt/data
+
+[Container]
+Image=registry.example.invalid/team/app@sha256:REPLACE_WITH_VERIFIED_DIGEST
+Network=workload.network
+Volume=/var/mnt/data/appdata/workload:/data:Z
+Volume=cache.volume:/cache
+ReadOnly=true
+NoNewPrivileges=true
+DropCapability=all
+
+[Service]
+# User managers cannot order the system mount unit. Refuse the wrong FS as well
+# as a missing mount; underlying root directory must not be writable by this UID.
+ExecCondition=/usr/bin/findmnt --mountpoint /var/mnt/data --types btrfs --source UUID=REPLACE_WITH_FS_UUID
+ExecCondition=/usr/bin/test -d /var/mnt/data/appdata/workload
+MemoryMax=512M
+CPUQuota=100%
+TasksMax=128
+Restart=on-failure
+
+[Install]
+WantedBy=default.target

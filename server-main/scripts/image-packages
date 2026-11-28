@@ -1,0 +1,47 @@
+#!/usr/bin/env bash
+# Image build ONLY. Reject dependency changes to the base and new elevated binaries.
+set -euo pipefail
+work=$(mktemp -d); trap 'rm -rf -- "$work"' EXIT
+cd "$work"
+export LC_ALL=C
+installed() { rpm -qa --qf '%{NAME} %{NEVRA}\n' | sort; }
+elevated() {
+    { find /usr -type f -perm /6000 -printf '%m %p\n'; getcap -r /usr; } | sort
+}
+installed >before
+elevated >bits.before
+# Upstream Distrobox depends on the CLI; remove the engine only. RPM must
+# confirm nothing else needs it; never force erase or autoremove dependencies.
+rpm -e moby-engine-rootless-extras moby-engine
+printf '%s  %s\n' 53c6f7dfbd774839d9f37e6c5022ba952108aba9a0e556a56f292a9eb605d7cf \
+    /usr/share/pki/rpm-gpg/tailscale-repo.gpg | sha256sum -c -
+dnf5 -y --refresh --repo=fedora --repo=updates --repo=server-tailscale \
+    --setopt=install_weak_deps=False --setopt=fedora.gpgcheck=1 --setopt=updates.gpgcheck=1 \
+    install nano tailscale btrfs-progs restic smartmontools ethtool bind-utils ripgrep btop
+dnf5 clean all
+installed >after
+comm -23 before after | awk '$1 !~ /^(moby-engine|moby-engine-rootless-extras)$/ {print "Unexpected replacement/removal:", $0; bad=1} END {exit bad}'
+elevated >bits.after
+comm -13 bits.before bits.after >added
+if [[ -s added ]]; then
+    echo 'Review new setuid/setgid files or capabilities before proceeding:' >&2
+    tee /dev/stderr <added >/dev/null; exit 1
+fi
+rpm -q nano tailscale btrfs-progs restic run0edit podman tmux jq xfsprogs cryptsetup nvme-cli >/dev/null
+for forbidden in homebrew brew-proxy moby-engine sudo cockpit cockpit-ws gnome-shell; do
+    if rpm -q "$forbidden" >/dev/null; then echo "Unexpected: $forbidden" >&2; exit 1; fi
+done
+for cmd in newuidmap newgidmap crun run0; do command -v "$cmd"; done
+
+# An unconfigured checkout builds a local-only image with no downstream trust.
+if [[ -n ${RELEASE_REPO:-} ]]; then
+    [[ ${SOURCE_URL:-} =~ ^https://github\.com/[a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+$ ]]
+    policy=/usr/share/containers/policy.json
+    test ! -e /etc/containers/policy.json  # do not silently shadow another policy
+    /run/build-scripts/os-policy "$policy" "$RELEASE_REPO" >policy.new
+    install -m 0644 policy.new "$policy"
+    install -Dm 0644 /run/build-trust/downstream.pub /etc/pki/containers/server-main.pub
+    printf 'docker:\n  %s:\n    use-sigstore-attachments: true\n' "$RELEASE_REPO" >/usr/share/containers/registries.d/server-main.yaml
+    install -d /etc/server-main
+    jq -n --arg r "$RELEASE_REPO" --arg s "$SOURCE_URL" '{repository:$r,source:$s}' >/etc/server-main/release.json
+fi

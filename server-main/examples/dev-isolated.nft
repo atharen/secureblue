@@ -1,0 +1,8 @@
+# Optional isolated guest; load persistently BEFORE attaching a guest. No flush.
+table inet server_guest_isolation {
+    chain input { type filter hook input priority -100; policy accept; iifname "virbr-dev" drop; }
+    chain output { type filter hook output priority -100; policy accept; oifname "virbr-dev" drop; }
+    chain forward { type filter hook forward priority -100; policy accept;
+        iifname "virbr-dev" drop; oifname "virbr-dev" drop;
+    }
+}

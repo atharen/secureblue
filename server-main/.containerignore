@@ -1,0 +1,10 @@
+**
+!Containerfile
+!files/
+!files/**
+!scripts/
+!scripts/image-packages
+!scripts/os-policy
+!trust/
+!trust/secureblue-2025.pub
+!trust/downstream.pub

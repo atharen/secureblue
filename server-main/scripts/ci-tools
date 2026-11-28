@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+# Hosted linux/amd64 runners only. Install in job scratch, never on the booted OS.
+set -euo pipefail
+bin=${RUNNER_TEMP:?}/server-tools
+mkdir -p "$bin"
+fetch() {
+    curl --proto '=https' --tlsv1.2 --fail --silent --show-error --location --retry 3 "$1" -o "$bin/$2"
+    printf '%s  %s\n' "$3" "$bin/$2" | sha256sum --check --strict
+}
+fetch https://github.com/sigstore/cosign/releases/download/v2.6.3/cosign-linux-amd64 cosign 7c78a7f2efc00088bd788a758db6e0928e79f3e0eb83eb5d3c499ed98da4c4f4
+fetch https://github.com/regclient/regclient/releases/download/v0.11.7/regctl-linux-amd64 regctl 3737fbbdd791e04e7a831640b681f3397a376498e80e2ad9b1b2d27296f239bc
+chmod +x "$bin/cosign" "$bin/regctl"
+if [[ ${1:-} == scan ]]; then
+    fetch https://github.com/aquasecurity/trivy/releases/download/v0.76.2/trivy_0.76.2_Linux-64bit.tar.gz trivy.tgz bc0fc726e017b8927a62b2d3531d7a84ee01769daf5c99ed866dced54089fdbf
+    tar xzf "$bin/trivy.tgz" -C "$bin" trivy
+fi
+echo "$bin" >>"${GITHUB_PATH:?}"

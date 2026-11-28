@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+# Disposable VM, as the service identity in its own session/SELinux domain.
+# Argument: an approved signed smoke image containing /bin/sh, pinned by digest.
+set -euo pipefail
+[[ $(id -un) == svc-* && $EUID != 0 && $# == 1 && $1 =~ @sha256:[0-9a-f]{64}$ ]]
+[[ $(getenforce) == Enforcing && $(podman info --format '{{.Host.Security.Rootless}}') == true ]]
+[[ $(podman info --format '{{.Store.GraphRoot}}') == "$HOME/.local/share/containers/storage" ]]
+if unshare -Ur true 2>/dev/null; then echo 'Unexpected unconfined user namespace' >&2; exit 1; fi
+for kind in uid gid; do
+    map=$(podman unshare cat "/proc/self/${kind}_map")
+    printf '%s map:\n%s\n' "$kind" "$map"
+    awk '$1>0 && $3>=65536 {found=1} END {exit !found}' <<<"$map"
+done
+podman pull "$1"
+podman run --rm --pull=never --network=private --cap-drop=all --read-only --security-opt=no-new-privileges \
+    --env "HOST_NET=$(readlink /proc/self/ns/net)" --entrypoint=/bin/sh "$1" -ec '
+        id; test -d /sys/class/net/lo; test "$(readlink /proc/self/ns/net)" != "$HOST_NET"
+        grep -q :container_t: /proc/self/attr/current
+        grep -q "^NoNewPrivs:[[:space:]]*1" /proc/self/status'

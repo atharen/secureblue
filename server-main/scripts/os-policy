@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+# Render; never install on the running machine. Preserve all other transport rules.
+set -euo pipefail
+repo=${2:?usage: os-policy EXISTING_POLICY GHCR_IMAGE_REPOSITORY}
+[[ $repo =~ ^ghcr\.io/[a-z0-9_-]+/[a-z0-9._-]+$ && $repo != ghcr.io/secureblue/* ]]
+jq -e --arg repo "$repo" '
+  if .default != [{type:"reject"}] or .transports.docker[$repo] != null then
+    error("review existing policy: expected default reject and no downstream rule")
+  else .transports.docker[$repo] = [{type:"sigstoreSigned",keyPath:"/etc/pki/containers/server-main.pub",
+    signedIdentity:{type:"exactRepository",dockerRepository:$repo}}] end' "$1"

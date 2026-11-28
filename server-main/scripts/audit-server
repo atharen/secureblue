@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+# Read-only checks for a PROVISIONED host (not a replacement for audit-secureblue).
+set -uo pipefail
+[[ $EUID == 0 ]] || { echo 'run with run0 for machine SELinux/daemon state' >&2; exit 2; }
+fail=0
+check() { if "$@"; then echo "PASS: $*"; else echo "FAIL: $*" >&2; fail=1; fi; }
+check test "$(getenforce)" = Enforcing
+check test "$(ujust set-unconfined-userns status)" = disabled
+check test "$(ujust set-container-userns status)" = enabled
+check systemctl is-active --quiet tailscaled.service dnsconfd.service
+# Invoked indirectly by check.
+# shellcheck disable=SC2329
+prefs() { tailscale debug prefs | jq -e '.CorpDNS == false and .RouteAll == false and .RunSSH == false' >/dev/null; }
+check prefs
+check test "$(systemctl is-enabled sshd.service)" = masked
+check systemctl is-active --quiet sshd.socket
+check test "$(systemctl show sshd.socket -p BindToDevice --value)" = tailscale0
+check test "$(findmnt -T /var/home -n -o FSTYPE)" = xfs
+check test -s /etc/server-data.uuid
+check /etc/greenboot/check/required.d/50-server-local
+# shellcheck disable=SC2329
+signed_origin() { rpm-ostree status --booted --json | jq -e --arg ref "ostree-image-signed:docker://${1}" '.deployments[0]."container-image-reference" == $ref' >/dev/null; }
+[[ $# == 1 ]] || { echo 'supply expected exact downstream origin (repository:channel or repository@digest)' >&2; exit 2; }
+check signed_origin "$1"
+exit "$fail"

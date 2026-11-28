@@ -1,0 +1,22 @@
+# Build only with the platform digest printed by scripts/verify-base.
+ARG BASE_IMAGE
+FROM ${BASE_IMAGE}
+ARG BASE_IMAGE
+ARG REVISION
+ARG BASE_DIGEST
+ARG SOURCE_URL
+ARG RELEASE_REPO
+LABEL org.opencontainers.image.title="server-main (unofficial downstream)" \
+      org.opencontainers.image.description="Headless rootless Podman host derived from Secureblue IoT" \
+      org.opencontainers.image.base.digest="${BASE_DIGEST}" org.opencontainers.image.source="${SOURCE_URL}" org.opencontainers.image.base.name="${BASE_IMAGE}" org.opencontainers.image.revision="${REVISION}"
+
+COPY files/tailscale.repo /etc/yum.repos.d/server-tailscale.repo
+COPY files/server.preset /usr/lib/systemd/system-preset/10-server-main.preset
+RUN --mount=type=bind,source=scripts,target=/run/build-scripts --mount=type=bind,source=trust,target=/run/build-trust \
+    /bin/bash /run/build-scripts/image-packages
+COPY files/editor.sh /etc/profile.d/00-server-editor.sh
+COPY files/verify-release /usr/libexec/server-main/verify-release
+COPY files/check-local /etc/greenboot/check/required.d/50-server-local
+COPY files/require-signed-origin.conf /usr/lib/systemd/system/securebluecleanup.service.d/10-require-signed-origin.conf
+RUN systemctl disable sshd.service sshd.socket && systemctl enable tailscaled.service && ostree container commit
+RUN bootc container lint
