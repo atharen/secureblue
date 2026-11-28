@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+# From project root. Stdout is exactly one digest-pinned FROM argument on success.
+set -euo pipefail
+repo=ghcr.io/secureblue/iot-main-hardened
+tag=$(jq -er --arg repo "$repo" 'select(.repository == $repo and .tag == "latest") | .tag' base.lock.json)
+index=$(regctl image digest "$repo:$tag")
+platform=$(regctl image digest --platform linux/amd64 "$repo@$index")
+for entry in "index:$index" "amd64:$platform"; do
+    kind=${entry%%:*}; digest=${entry#*:}
+    [[ $digest =~ ^sha256:[0-9a-f]{64}$ ]]
+    cosign verify --key trust/secureblue-2025.pub "$repo@$digest" |
+        jq -e --arg repo "$repo" --arg d "$digest" 'any(.[]; .critical.identity["docker-reference"] == $repo and .critical.image["docker-manifest-digest"] == $d)' >/dev/null
+    expected=$(jq -er --arg k "$kind" '.[$k]' base.lock.json)
+    if [[ $digest != "$expected" ]]; then
+        echo "REVIEW: signed $kind moved from $expected to $digest; refusing build" >&2; exit 1
+    fi
+done
+regctl image inspect "$repo@$platform" | jq -e --arg v "$(jq -er .fedora base.lock.json)" '
+  .architecture == "amd64" and .os == "linux" and .config.Labels["containers.bootc"] == "1" and
+  .config.Labels["org.opencontainers.image.base.name"] == ("quay.io/fedora/fedora-iot:" + $v) and
+  .config.Labels["org.opencontainers.image.source"] == "https://github.com/secureblue/secureblue" and
+  (now - (.created | fromdateiso8601) < 7*86400)' >/dev/null || { echo 'Incompatible or stale (>7 days) base' >&2; exit 1; }
+printf '%s@%s\n' "$repo" "$platform"

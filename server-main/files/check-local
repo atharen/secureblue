@@ -1,0 +1,11 @@
+#!/bin/bash
+# Required Greenboot check: no network, enrollment, application or NAS dependency.
+set -eu
+[[ $(getenforce) == Enforcing ]]
+test -x /usr/bin/podman
+test -x /usr/sbin/tailscaled
+# Opt-in only after machine storage is ready. File contains the filesystem UUID.
+if [[ -f /etc/server-data.uuid ]]; then
+    uuid=$(findmnt --noheadings --mountpoint /var/mnt/data --types btrfs --output UUID)
+    [[ -n $uuid && $uuid == "$(</etc/server-data.uuid)" ]]
+fi

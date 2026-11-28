@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+# Offline fault injection. Fake registry records any channel write to a temp file.
+set -euo pipefail
+STATE=$(mktemp -d); export STATE; trap 'rm -rf "$STATE"' EXIT
+export PATH="$STATE:$PATH" RELEASE_REPO=ghcr.io/example/server CHANNEL=stable
+printf '{"mediaType":"application/vnd.oci.image.manifest.v1+json"}' >"$STATE/manifest"
+DIGEST=sha256:$(sha256sum "$STATE/manifest" | cut -d' ' -f1); export DIGEST
+cat >"$STATE/regctl" <<'MOCK'
+#!/bin/sh
+case "$1 $2" in
+ 'image digest') if [ "$3" = "$RELEASE_REPO:testing" ] && [ "$FAULT" = untested ]; then echo different; else echo "$DIGEST"; fi;;
+ 'manifest get') if [ "$FAULT" = corrupt ]; then echo different; else cat "$STATE/manifest"; fi;;
+ 'manifest put') cat >"$STATE/write";;
+ 'tag ls') printf 'stable\ntesting\n';;
+ *) exit 1;;
+esac
+MOCK
+cat >"$STATE/cosign" <<'MOCK'
+#!/bin/sh
+[ "$FAULT" != unsigned ] || exit 1
+jq -n --arg r "$RELEASE_REPO" --arg d "$DIGEST" '[{critical:{identity:{"docker-reference":$r},image:{"docker-manifest-digest":$d}}}]'
+MOCK
+chmod +x "$STATE"/{cosign,regctl}
+for fault in unsigned untested corrupt; do
+    if FAULT=$fault scripts/promote >/dev/null 2>&1 || [[ -e $STATE/write ]]; then echo "FAIL: promotion fault $fault" >&2; exit 1; fi
+done
+FAULT=none scripts/promote >/dev/null
+cmp "$STATE/manifest" "$STATE/write"
+echo 'PASS: simulated stable writes exact manifest only for verified current testing digest'

@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+# Registry writes. Invoke ONLY in a reviewed protected release environment.
+set -euo pipefail
+repo=${RELEASE_REPO:?}; d=${DIGEST:?}; channel=${CHANNEL:?}
+[[ $channel == testing || $channel == stable ]]
+[[ $d =~ ^sha256:[0-9a-f]{64}$ && $repo =~ ^ghcr\.io/[a-z0-9_-]+/[a-z0-9._-]+$ ]]
+cosign verify --key trust/downstream.pub "$repo@$d" | jq -e --arg r "$repo" --arg d "$d" 'any(.[]; .critical.identity["docker-reference"] == $r and .critical.image["docker-manifest-digest"] == $d)' >/dev/null
+if [[ $channel == stable ]]; then
+    [[ $(regctl image digest "$repo:testing") == "$d" ]] || { echo 'Not current testing digest' >&2; exit 1; }
+fi
+tmp=$(mktemp); trap 'rm -f "$tmp"' EXIT
+regctl manifest get --format raw-body "$repo@$d" >"$tmp"
+printf '%s  %s\n' "${d#*:}" "$tmp" | sha256sum -c -
+media=$(jq -er 'select(.mediaType == "application/vnd.oci.image.manifest.v1+json") | .mediaType' "$tmp")
+# Preserve prior release pointer in the job record and keep all candidate tags.
+# A registry error listing tags must not be treated as a new channel.
+tags=$(regctl tag ls "$repo")
+if grep -Fxq "$channel" <<<"$tags"; then echo "Previous $channel: $(regctl image digest "$repo:$channel")"; fi
+regctl manifest put --content-type "$media" "$repo:$channel" <"$tmp"
+[[ $(regctl image digest "$repo:$channel") == "$d" ]]
+echo "$repo:$channel = $d"

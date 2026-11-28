@@ -1,0 +1,5 @@
+<network>
+  <name>dev-isolated</name>
+  <bridge name='virbr-dev' stp='on' delay='0'/>
+  <!-- No forward, host IP, DHCP, DNS, or physical NIC. One trust domain only. -->
+</network>

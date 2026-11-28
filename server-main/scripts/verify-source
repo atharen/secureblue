@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+# Verify the source mapping for the locked index, not metadata from a mutable tag.
+set -euo pipefail
+tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
+repo=ghcr.io/secureblue/iot-main-hardened
+index=$(jq -er .index base.lock.json)
+regctl manifest get --format raw-body "$repo@$index" >"$tmp/index"
+regctl blob get "$repo" "$(jq -er .provenanceBundle base.lock.json)" >"$tmp/bundle"
+cosign verify-blob-attestation --new-bundle-format --bundle "$tmp/bundle" --type https://slsa.dev/provenance/v1 \
+    --certificate-identity 'https://github.com/slsa-framework/actions/.github/workflows/attest_actions.yml@refs/tags/v0.2.0' \
+    --certificate-oidc-issuer https://token.actions.githubusercontent.com "$tmp/index"
+jq -er '.dsseEnvelope.payload | @base64d | fromjson' "$tmp/bundle" | jq -e --arg commit "$(jq -er .sourceCommit base.lock.json)" --arg digest "${index#*:}" '
+    any(.subject[]; .digest.sha256 == $digest) and
+    .predicate.runDetails.builder.id == "https://github.com/secureblue/secureblue/.github/workflows/build-all.yml@refs/heads/live" and
+    any(.predicate.buildDefinition.resolvedDependencies[]; .uri == "git+https://github.com/secureblue/secureblue@refs/heads/live" and .digest.gitCommit == $commit)' >/dev/null

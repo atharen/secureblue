@@ -1,0 +1,17 @@
+{
+  "groups": {"group:operators": ["replace-me@example.org"]},
+  "tagOwners": {
+    "tag:compute": ["group:operators"],
+    "tag:app": ["group:operators"],
+    "tag:dev-vm": ["group:operators"]
+  },
+  "grants": [
+    {"src": ["group:operators"], "dst": ["tag:compute"], "ip": ["tcp:22"]},
+    {"src": ["group:operators"], "dst": ["tag:app"], "ip": ["tcp:443"]},
+    {"src": ["group:operators"], "dst": ["tag:dev-vm"], "ip": ["tcp:22"]}
+  ],
+  "tests": [
+    {"src": "tag:dev-vm", "deny": ["tag:compute:22", "tag:app:443"]},
+    {"src": "tag:app", "deny": ["tag:compute:22", "tag:dev-vm:22"]}
+  ]
+}

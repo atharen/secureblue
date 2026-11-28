@@ -1,0 +1,28 @@
+#!/usr/bin/bash
+# Downstream equivalent of Secureblue's rpm-ostree provenance preflight.
+# The trust anchors are provisioned at the console, not read from OCI labels.
+set -euo pipefail
+export PATH=/usr/bin
+conf=/etc/server-main/release.json
+repo=$(jq -er '.repository | select(test("^ghcr[.]io/[a-z0-9_-]+/[a-z0-9._-]+$"))' "$conf")
+source=$(jq -er '.source | select(test("^https://github[.]com/[a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+$"))' "$conf")
+if [[ $# == 0 ]]; then
+    origin=$(rpm-ostree status --booted --json | jq -er '.deployments[0]."container-image-reference"')
+    case "$origin" in
+        "ostree-image-signed:docker://$repo:stable"|"ostree-image-signed:docker://$repo:testing") ref=${origin#ostree-image-signed:docker://};;
+        *) echo "Unexpected/unsigned booted origin; not updating" >&2; exit 1;;
+    esac
+    digest=$(oras resolve "$ref")
+else
+    [[ $# == 1 ]]; digest=$1  # For install/canary preflight of an exact digest.
+fi
+[[ $digest =~ ^sha256:[0-9a-f]{64}$ ]]
+artifact=$(oras discover --format json --artifact-type application/vnd.in-toto.provenance+dsse "$repo@$digest" |
+    jq -er --arg d "$digest" 'select(.digest == $d and (.referrers|length)==1) | .referrers[0].digest')
+[[ $artifact =~ ^sha256:[0-9a-f]{64}$ ]]
+tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
+oras pull -o "$tmp" "$repo@$artifact"
+slsa-verifier build "$tmp/provenance.intoto.json" --level 3 --require-signatures \
+    --signer 'sigstore(identityMatch=regex)::https://token.actions.githubusercontent.com::^https://github\.com/slsa-framework/actions/\.github/workflows/attest_actions\.yml@3efdf6f2112b1170cb369442620788752df11bca$' \
+    --subject "$digest" --param "expected_source:$source" --param expected_branch:main \
+    --param "trusted_builders:[$source/.github/workflows/build.yml@refs/heads/main]"

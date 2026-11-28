@@ -1,0 +1,36 @@
+#!/usr/bin/env bash
+# Unprivileged/offline: exercise the trust gate with registry fixtures and real jq.
+set -euo pipefail
+for script in scripts/* files/check-local files/verify-release; do bash -n "$script"; done
+shellcheck --norc -s bash scripts/* files/check-local files/verify-release files/editor.sh
+jq -e '.index != .amd64 and (.amd64 | test("^sha256:[0-9a-f]{64}$"))' base.lock.json >/dev/null
+jq empty examples/tailnet-policy.json
+tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
+cat >"$tmp/regctl" <<'FIXTURE'
+#!/bin/sh
+case "$1 $2 $3" in
+  'image digest --platform') jq -r .amd64 base.lock.json;;
+  'image digest '*) if [ "$SCENARIO" = moved ]; then jq -r .amd64 base.lock.json; else jq -r .index base.lock.json; fi;;
+  'image inspect '*) jq -n '{architecture:"amd64",os:"linux",created:(now|todateiso8601),config:{Labels:{"containers.bootc":"1","org.opencontainers.image.base.name":"quay.io/fedora/fedora-iot:45","org.opencontainers.image.source":"https://github.com/secureblue/secureblue"}}}';;
+  *) exit 1;;
+esac
+FIXTURE
+cat >"$tmp/cosign" <<'FIXTURE'
+#!/bin/sh
+ref=$4; repo=${ref%@*}; d=${ref#*@}
+if [ "$SCENARIO" = unsigned ] && [ "$d" = "$(jq -r .amd64 base.lock.json)" ]; then exit 1; fi
+if [ "$SCENARIO" = identity ]; then repo=other; fi
+jq -n --arg r "$repo" --arg d "$d" '[{critical:{identity:{"docker-reference":$r},image:{"docker-manifest-digest":$d}}}]'
+FIXTURE
+chmod +x "$tmp"/{cosign,regctl}
+printf '%s\n' '{"default":[{"type":"reject"}],"transports":{"docker":{"existing":[{"type":"reject"}]}}}' >"$tmp/policy"
+scripts/os-policy "$tmp/policy" ghcr.io/example/server | jq -e '.transports.docker.existing == .default and .transports.docker["ghcr.io/example/server"][0].type == "sigstoreSigned"' >/dev/null
+if scripts/os-policy "$tmp/policy" ghcr.io/secureblue/server; then exit 1; fi
+export PATH="$tmp:$PATH"
+expected=$(jq -r '.repository + "@" + .amd64' base.lock.json)
+[[ $(SCENARIO=ok scripts/verify-base) == "$expected" ]]
+for scenario in moved unsigned identity; do
+    if SCENARIO=$scenario scripts/verify-base; then echo "FAIL: accepted $scenario" >&2; exit 1; fi
+done
+scripts/test-promote
+printf 'PASS: source checks and trust-gate fixtures (valid, moved tag, unsigned child, wrong repository)\n'

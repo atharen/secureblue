@@ -1,0 +1,9 @@
+{
+  "repository": "ghcr.io/secureblue/iot-main-hardened",
+  "tag": "latest",
+  "index": "sha256:66ddd9ed978e6de95160cc9f69d243f5e8b3f2fc701e70af324e0aa86c378477",
+  "amd64": "sha256:be9cfaf58ffdb30be2d264a7be9d736b62929953cf1aa99ca7125541d7f9d91c",
+  "fedora": "45",
+  "provenanceBundle": "sha256:c484257167cc239d9ccb56bc81300a992d47a0d7ab1d9549d20e1097ba8eb1dd",
+  "sourceCommit": "353366bb6d031e66fc565b0b101a8a069f32fcdb"
+}

@@ -1,0 +1,46 @@
+#!/usr/bin/env bash
+# Run as root in a disposable native AMD64 Linux build machine. No registry writes.
+set -euo pipefail
+[[ $(uname -sm) == 'Linux x86_64' && $EUID == 0 ]] || { echo 'Need rootful native linux/amd64 Podman' >&2; exit 2; }
+[[ ! -e out ]] || { echo 'Use a clean build directory (out/ exists)' >&2; exit 2; }
+base=$(scripts/verify-base)
+scripts/verify-source
+rev=$(git rev-parse HEAD)
+mkdir -p out
+cp base.lock.json out/
+podman pull --platform linux/amd64 "$base"
+podman run --rm "$base" bootc container lint
+# Retain upstream provenance verification, bound to the already verified index.
+index=$(jq -er .index base.lock.json)
+podman run --rm "$base" /usr/libexec/secureblue/verify-provenance "${base%@*}:latest@$index"
+packages() { podman run --rm "$1" rpm -qa --qf '%{NEVRA}\n' | LC_ALL=C sort; }
+enabled() { podman run --rm "$1" systemctl --root=/ list-unit-files --no-legend --state=enabled | awk '{print $1}' | LC_ALL=C sort; }
+packages "$base" >out/base.rpms
+enabled "$base" >out/base.units
+img=localhost/server-main:check
+podman build --format oci --platform linux/amd64 --pull=always --no-cache --build-arg "BASE_IMAGE=$base" --build-arg "BASE_DIGEST=${base#*@}" --build-arg "REVISION=$rev" \
+    --build-arg "SOURCE_URL=${SOURCE_URL:-}" --build-arg "RELEASE_REPO=${RELEASE_REPO:-}" -t "$img" .
+packages "$img" >out/candidate.rpms
+enabled "$img" >out/candidate.units
+LC_ALL=C comm -13 out/base.units out/candidate.units >out/new.units
+# No inadvertent NFS servers, remote sockets or package-scriptlet services.
+printf '%s\n' tailscaled.service | diff -u - out/new.units
+LC_ALL=C comm -23 out/base.units out/candidate.units >out/removed.units
+printf '%s\n' sshd.service | diff -u - out/removed.units
+podman run --rm "$img" bash -euc '
+    systemctl --root=/ is-enabled tailscaled.service
+    for unit in sshd.service sshd.socket docker.socket libvirtd.socket; do
+        if systemctl --root=/ is-enabled "$unit" >/dev/null 2>&1; then exit 1; fi
+    done
+    ! command -v dockerd || exit 1
+    jq -e '\''.default == [{"type":"reject"}]'\'' /usr/share/containers/policy.json
+    test -x /etc/greenboot/check/required.d/50-server-local
+    command -v run0edit
+    command -v nano
+    [[ $(getcap /usr/bin/newuidmap) == */newuidmap\ cap_setuid=ep ]]
+    [[ $(getcap /usr/bin/newgidmap) == */newgidmap\ cap_setgid=ep ]]
+'
+skopeo copy "containers-storage:$img" oci:out/image:candidate
+jq -er 'select((.manifests | length) == 1) | .manifests[0].digest' out/image/index.json >out/digest
+printf '%s\n' "$rev" >out/revision
+printf 'Candidate %s based on %s, local commit %s\n' "$(<out/digest)" "$base" "$rev"
